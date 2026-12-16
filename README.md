@@ -24,7 +24,7 @@ python batch_ecg.py --files .\files --out .\resultados
 
 Para un piloto rápido añade `--seconds 30`. De forma predeterminada se procesa el registro completo. La salida `comparacion.csv` contiene una fila por registro y condición. Incluye detecciones, TP, FP, FN, sensibilidad, precisión, F1, frecuencia por R–R y autocorrelación, errores respecto a la frecuencia calculada de las anotaciones, potencia en la banda del notch (±1 Hz) y RMSE frente a la señal original en ventanas de ±120 ms alrededor de los latidos anotados. El RMSE mide cambio de forma, sin identificar por sí solo su causa. `incidencias.csv` se genera si existen registros que no pudieron procesarse.
 
-Condiciones comparadas sobre el mismo segmento: original, Butterworth pasa altas de orden 2 con corte de 0,5 Hz, y notch de segundo orden con Q de 30. Ambos filtros se aplican hacia adelante y hacia atrás. El notch predeterminado es de 60 Hz como condición experimental. Revisa los espectros antes de atribuir un pico a interferencia. Para evaluar 30 Hz, ejecuta de nuevo con `--notch-hz 30 --out resultados_30hz`. El detector exploratorio usa la energía de la pendiente. Los latidos se emparejan cronológicamente uno a uno con tolerancia de ±150 ms. Para la prueba de distorsión, elige un segmento sin un pico marcado en la frecuencia de rechazo y compara la forma de los QRS cerca de las anotaciones. La presencia de dos valores de frecuencia distintos puede revelar ambigüedad en la autocorrelación o fallos de detección.
+Condiciones comparadas sobre el mismo segmento: original, Butterworth pasa altas de orden 2 con corte predeterminado de 0,5 Hz (ajustable con `--highpass-hz`), y notch de segundo orden con Q de 30. Ambos filtros se aplican hacia adelante y hacia atrás. El notch predeterminado es de 60 Hz como condición experimental. Revisa los espectros antes de atribuir un pico a interferencia. Para evaluar 30 Hz, ejecuta de nuevo con `--notch-hz 30 --out resultados_30hz`. El detector exploratorio usa la energía de la pendiente. Los latidos se emparejan cronológicamente uno a uno con tolerancia de ±150 ms. Para la prueba de distorsión, elige un segmento sin un pico marcado en la frecuencia de rechazo y compara la forma de los QRS cerca de las anotaciones. La presencia de dos valores de frecuencia distintos puede revelar ambigüedad en la autocorrelación o fallos de detección.
 
 ## Aplicación local
 
@@ -32,11 +32,17 @@ Condiciones comparadas sobre el mismo segmento: original, Butterworth pasa altas
 python -m streamlit run app.py
 ```
 
-Sube los archivos de un mismo registro MIT-BIH (`.hea` y `.dat`, más `.atr` opcional). Elige el canal, el segmento y la frecuencia del notch. La app muestra la señal con detecciones, el espectro y las métricas. También permite escuchar y descargar un WAV generado a partir de la señal eléctrica. Aumentar la velocidad desplaza el contenido hacia frecuencias más audibles y acorta el tiempo de reproducción. La amplitud del WAV se normaliza por segmento, así que el audio no sirve para comparar amplitudes entre filtros.
+Sube los archivos de un mismo registro MIT-BIH (.hea y .dat, más .atr opcional). Elige el canal y el segmento. En la barra lateral puedes ajustar el corte del pasa altas (0,5 Hz por defecto) y la frecuencia del notch (30 o 60 Hz). Los cuatro espectros se muestran por separado y comparten la escala. En el selector de señal, **Pasa altas + notch** aplica primero el pasa altas y luego el notch sobre su salida, con los valores de la barra lateral. La condición combinada también aparece en la tabla de métricas de la app. Selecciona **Ampliar frecuencias bajas** para ver mejor el entorno del corte.
+
+En **Modo de audio**, elige **Forma de onda ECG** para sonificar las muestras de la señal seleccionada. Elige **Pulsos QRS audibles** y velocidad **1×** para escuchar un tono de 180 Hz por cada QRS detectado, conservando la separación temporal entre latidos. En ambos modos puedes aplicar una **Ganancia del audio** de hasta +24 dB. Con ganancia positiva se comprimen los picos para evitar saturación. El WAV se normaliza por segmento y los pulsos son tonos sintéticos que representan el ritmo de las detecciones.
 
 El software es un prototipo académico. Las anotaciones de MIT-BIH sirven para evaluar detección y estimación de frecuencia. Un diagnóstico clínico requeriría una tarea diagnóstica definida, datos adecuados y validación independiente.
 
 El ejemplo de descarga original se incluye en `hello_ecg.py`. El lote y la app usan datos locales y no necesitan descargar el registro durante el análisis.
+
+### Acercamiento de la gráfica temporal
+
+En **ECG en el tiempo**, puedes ver el segmento completo, seleccionar un rango en segundos o escoger un intervalo R–R entre dos detecciones consecutivas. La opción **Mostrar diferencia: original − filtrada** añade un panel con la diferencia en mV cuando se selecciona un filtro. Este acercamiento solo afecta la gráfica temporal. El análisis y el WAV utilizan el segmento cargado.
 
 ## Clasificación experimental de latidos
 

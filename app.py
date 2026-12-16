@@ -61,7 +61,13 @@ with st.sidebar:
     start = st.number_input("Inicio (s)", min_value=0, value=0)
     duration = st.slider("Duración (s)", 5, 120, 15)
     notch = st.selectbox("Frecuencia del notch (Hz)", [60, 30])
+    highpass_hz = st.number_input("Corte del pasa altas (Hz)", min_value=0.05,
+                                 max_value=179.0, value=0.5, step=0.1, format="%.2f")
     speed = st.slider("Velocidad de sonificación", 1, 20, 8)
+    audio_mode = st.selectbox("Modo de audio", ["Forma de onda ECG", "Pulsos QRS audibles"],
+                              help="Para escuchar el ritmo a 1×, elige los pulsos QRS.")
+    gain_db = st.slider("Ganancia del audio (dB)", 0, 24, 0, step=3,
+                        help="Con ganancia positiva se comprimen los picos para evitar saturación.")
 
 if not (header and data):
     st.info("Selecciona los archivos .hea y .dat de un mismo registro.")
@@ -70,12 +76,18 @@ if not (header and data):
 try:
     record, reference, reference_symbols = load_segment(header, data, annotations, channel, start, duration)
     ecg = record.p_signal[:, 0]
-    results = analyze(ecg, record.fs, notch, reference)
+    results = analyze(ecg, record.fs, notch, reference,
+                      highpass_hz=highpass_hz, include_combined=True)
 except (OSError, ValueError, IndexError, TypeError, EOFError) as exc:
     st.error(str(exc))
     st.stop()
 
-labels = {"original": "Original", "pasa_altas": "Pasa altas", "notch": "Notch"}
+labels = {
+    "original": "Original",
+    "pasa_altas": f"Pasa altas · {highpass_hz:g} Hz",
+    "notch": f"Notch · {notch} Hz",
+    "pasa_altas_notch": f"Pasa altas + notch · {highpass_hz:g} Hz y {notch} Hz",
+}
 st.subheader(f"Canal {record.sig_name[0]}")
 st.dataframe([row for row, _, _ in results], hide_index=True)
 if reference is None:
@@ -84,36 +96,109 @@ selected = st.selectbox("Señal para visualizar y escuchar", list(labels), forma
 _, filtered, peaks = next(item for item in results if item[0]["condicion"] == selected)
 
 t = start + np.arange(len(ecg)) / record.fs
-fig, ax = plt.subplots(figsize=(11, 3))
+st.subheader("ECG en el tiempo")
+view_modes = ["Segmento completo", "Rango personalizado"]
+if len(peaks) >= 2:
+    view_modes.append("Un intervalo R–R")
+view = st.radio("Vista temporal", view_modes, horizontal=True)
+first, stop = 0, len(t)
+if view == "Rango personalizado":
+    segment_end = round(start + len(t) / record.fs, 2)
+    left_s, right_s = st.slider(
+        "Rango a mostrar (s)", min_value=float(start), max_value=segment_end,
+        value=(float(start), segment_end), step=0.01, format="%.2f",
+        key=f"time_window_{record.record_name}_{start}_{len(t)}",
+    )
+    first = min(round((left_s - start) * record.fs), len(t) - 2)
+    stop = min(len(t), max(first + 2, round((right_s - start) * record.fs) + 1))
+elif view == "Un intervalo R–R":
+    beat_pair = st.selectbox(
+        "Selecciona dos latidos consecutivos", range(len(peaks) - 1),
+        format_func=lambda i: f"Latidos {i+1} y {i+2} · {t[peaks[i]]:.3f} a {t[peaks[i+1]]:.3f} s",
+    )
+    first, stop = int(peaks[beat_pair]), int(peaks[beat_pair + 1]) + 1
+    st.caption(f"Duración del intervalo R–R: {t[stop - 1] - t[first]:.3f} s.")
+
+visible = slice(first, stop)
+show_residual = selected != "original" and st.checkbox("Mostrar diferencia: original − filtrada")
+if show_residual:
+    fig, (ax, residual_ax) = plt.subplots(
+        2, 1, figsize=(11, 5), sharex=True, gridspec_kw={"height_ratios": [2, 1]},
+        layout="constrained",
+    )
+else:
+    fig, ax = plt.subplots(figsize=(11, 3.2), layout="constrained")
+
 if selected != "original":
-    ax.plot(t, ecg, linewidth=0.85, alpha=0.6, label="Original")
-ax.plot(t, filtered, linewidth=0.85, label=labels[selected])
-ax.scatter(t[peaks], filtered[peaks], label="Detectados", marker="x", color="darkorange")
+    ax.plot(t[visible], ecg[visible], linewidth=1.15, label="Original")
+ax.plot(t[visible], filtered[visible], linewidth=1.0,
+        linestyle="--" if selected != "original" else "-",
+        color="tab:orange" if selected != "original" else "tab:blue", label=labels[selected])
+visible_peaks = peaks[(peaks >= first) & (peaks < stop)]
+ax.scatter(t[visible_peaks], filtered[visible_peaks], label="Detectados", marker="x",
+           color="darkorange", zorder=3)
 if reference is not None:
-    ax.scatter(t[reference], filtered[reference], facecolors="none",
-               edgecolors="teal", label="Referencia")
-ax.set(xlabel="Tiempo (s)", ylabel=f"Amplitud ({record.units[0]})")
+    visible_ref = reference[(reference >= first) & (reference < stop)]
+    ax.scatter(t[visible_ref], filtered[visible_ref], facecolors="none",
+               edgecolors="teal", label="Referencia", zorder=3)
+ax.set(ylabel=f"Amplitud ({record.units[0]})", xlim=(t[first], t[stop - 1]))
+ax.grid(alpha=0.2)
 ax.legend()
-fig.tight_layout()
+if show_residual:
+    residual_ax.plot(t[visible], ecg[visible] - filtered[visible], color="tab:purple", linewidth=1)
+    residual_ax.axhline(0, color="0.5", linewidth=0.7)
+    residual_ax.set(xlabel="Tiempo (s)", ylabel=f"Diferencia ({record.units[0]})",
+                    title="Original − filtrada")
+    residual_ax.grid(alpha=0.2)
+else:
+    ax.set_xlabel("Tiempo (s)")
 st.pyplot(fig)
 plt.close(fig)
+st.caption("El rango actúa como un acercamiento visual. El análisis y el audio usan el segmento cargado.")
 
-fig, ax = plt.subplots(figsize=(11, 3))
-for row, series, _ in results:
+st.subheader("Espectros por condición")
+max_frequency = min(100, record.fs / 2)
+zoom_low = st.checkbox("Ampliar frecuencias bajas",
+                       help="Muestra el entorno del corte del pasa altas.")
+limit = min(max_frequency, max(3.0, 2 * highpass_hz)) if zoom_low else max_frequency
+fig, axes = plt.subplots(len(results), 1, figsize=(11, 2.6 * len(results)), sharex=True, sharey=True,
+                         layout="constrained")
+colors = {
+    "original": "tab:blue",
+    "pasa_altas": "tab:orange",
+    "notch": "tab:green",
+    "pasa_altas_notch": "tab:purple",
+}
+for ax, (row, series, _) in zip(axes, results):
+    key = row["condicion"]
     frequency, power = spectrum(series, record.fs)
-    ax.plot(frequency, 10 * np.log10(np.maximum(power, np.finfo(float).tiny)),
-            label=labels[row["condicion"]])
-ax.axvline(notch, linestyle="--", color="gray", linewidth=1)
-ax.set(xlabel="Frecuencia (Hz)", ylabel="PSD (dB re 1 mV²/Hz)", xlim=(0, min(100, record.fs / 2)))
-ax.legend()
-fig.tight_layout()
+    visible = frequency <= limit
+    power_db = 10 * np.log10(np.maximum(power[visible], np.finfo(float).tiny))
+    ax.plot(frequency[visible], power_db, color=colors[key], linewidth=1.2)
+    if notch <= limit:
+        ax.axvline(notch, linestyle="--", color="0.45", linewidth=1)
+    if highpass_hz <= limit:
+        ax.axvline(highpass_hz, linestyle=":", color="tab:orange", linewidth=1)
+    ax.set_title(labels[key], loc="left")
+    ax.grid(alpha=0.2)
+axes[-1].set(xlabel="Frecuencia (Hz)", xlim=(0, limit))
+fig.supylabel("PSD (dB re 1 mV²/Hz)")
 st.pyplot(fig)
 plt.close(fig)
+st.caption("Línea gris discontinua: frecuencia del notch. Línea naranja punteada: corte del pasa altas. "
+           "Las referencias se muestran cuando están dentro del rango visible.")
 
-audio = wav_bytes(filtered, record.fs, speed)
+use_pulses = audio_mode == "Pulsos QRS audibles"
+if use_pulses and not len(peaks):
+    st.info("No se detectaron QRS en este segmento para generar pulsos audibles.")
+audio = wav_bytes(filtered, record.fs, speed, gain_db=gain_db,
+                  beat_samples=peaks if use_pulses else None)
 st.audio(audio, format="audio/wav")
 st.download_button("Descargar WAV", audio, "ecg_sonificado.wav", "audio/wav")
-st.caption(f"Reproducción a {speed}×. La velocidad cambia la duración y el tono de la señal audible.")
+if use_pulses:
+    st.caption(f"A {speed}×, cada QRS detectado activa un tono de 180 Hz. A 1× se conserva el ritmo del ECG.")
+else:
+    st.caption(f"Forma de onda a {speed}×. La velocidad cambia la duración y el tono del audio.")
 
 
 st.subheader("Clasificación experimental de latidos")

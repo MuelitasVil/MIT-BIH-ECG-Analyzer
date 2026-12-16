@@ -18,18 +18,24 @@ def reference_beats(annotation, start, stop):
     )
 
 
-def filter_conditions(ecg, fs, notch_hz):
+def filter_conditions(ecg, fs, notch_hz, highpass_hz=0.5, *, include_combined=False):
     if not np.isfinite(ecg).all():
         raise ValueError("La señal contiene muestras no finitas.")
     if not 0.5 < notch_hz < fs / 2:
         raise ValueError("La frecuencia del notch debe quedar entre 0,5 Hz y Nyquist.")
-    highpass = signal.butter(2, 0.5, "highpass", fs=fs, output="sos")
+    if not 0 < highpass_hz < fs / 2:
+        raise ValueError("El corte del pasa altas debe estar entre 0 Hz y Nyquist.")
+    highpass = signal.butter(2, highpass_hz, "highpass", fs=fs, output="sos")
     b, a = signal.iirnotch(notch_hz, 30, fs=fs)
-    return {
+    highpass_ecg = signal.sosfiltfilt(highpass, ecg)
+    conditions = {
         "original": ecg,
-        "pasa_altas": signal.sosfiltfilt(highpass, ecg),
+        "pasa_altas": highpass_ecg,
         "notch": signal.filtfilt(b, a, ecg),
     }
+    if include_combined:
+        conditions["pasa_altas_notch"] = signal.filtfilt(b, a, highpass_ecg)
+    return conditions
 
 
 def detect_qrs(ecg, fs):
@@ -101,7 +107,7 @@ def spectrum(ecg, fs):
     return signal.welch(ecg, fs=fs, nperseg=min(len(ecg), round(4 * fs)))
 
 
-def analyze(ecg, fs, notch_hz, reference=None):
+def analyze(ecg, fs, notch_hz, reference=None, *, highpass_hz=0.5, include_combined=False):
     if len(ecg) < 5 * fs:
         raise ValueError("Selecciona un segmento de al menos cinco segundos.")
     reference_bpm = None if reference is None else rr_bpm(reference, fs)
@@ -111,7 +117,7 @@ def analyze(ecg, fs, notch_hz, reference=None):
         for beat in reference:
             qrs_mask[max(0, beat - radius):beat + radius + 1] = True
     results = []
-    conditions = filter_conditions(ecg, fs, notch_hz)
+    conditions = filter_conditions(ecg, fs, notch_hz, highpass_hz, include_combined=include_combined)
     for name, filtered in conditions.items():
         peaks = detect_qrs(filtered, fs)
         bpm_rr = rr_bpm(peaks, fs)
@@ -136,15 +142,32 @@ def analyze(ecg, fs, notch_hz, reference=None):
     return results
 
 
-def wav_bytes(ecg, fs, speed):
-    """Convierte las muestras eléctricas en audio PCM para exploración."""
+def wav_bytes(ecg, fs, speed, *, gain_db=0.0, beat_samples=None):
+    """Sonifica la forma de onda o los instantes detectados como pulsos tonales."""
     sample_rate = 16000
-    ecg = ecg - ecg.mean()
     n = max(1, round(len(ecg) * sample_rate / (fs * speed)))
-    audio = signal.resample(ecg, n)
+    if beat_samples is None:
+        audio = signal.resample(ecg - ecg.mean(), n)
+    else:
+        audio = np.zeros(n)
+        pulse_time = np.arange(round(0.10 * sample_rate)) / sample_rate
+        pulse = np.sin(2 * np.pi * 180 * pulse_time) * np.hanning(len(pulse_time))
+        for sample in beat_samples:
+            start = round(sample * sample_rate / (fs * speed))
+            end = min(start + len(pulse), n)
+            if start < end:
+                audio[start:end] += pulse[:end - start]
+
     peak = np.max(np.abs(audio))
     if peak > 0:
         audio = 0.9 * audio / peak
+        audio *= 10 ** (gain_db / 20)
+        if gain_db > 0:
+            # Compresión suave para elevar niveles bajos sin recortar picos.
+            magnitude = np.abs(audio)
+            above_knee = np.maximum(magnitude - 0.90, 0.0)
+            limited = np.minimum(magnitude, 0.90) + 0.09 * np.tanh(above_knee / 0.09)
+            audio = np.copysign(limited, audio)
     result = BytesIO()
     wavfile.write(result, sample_rate, np.int16(np.round(32767 * audio)))
     return result.getvalue()

@@ -22,6 +22,8 @@ def main():
     parser.add_argument("--channel", default="primero",
                         help="Nombre del canal, o primero para usar el primer canal disponible")
     parser.add_argument("--notch-hz", type=float, choices=[30, 60], default=60)
+    parser.add_argument("--highpass-hz", type=float, default=0.5,
+                        help="Corte del pasa altas en Hz")
     parser.add_argument("--seconds", type=float, help="Duración inicial. Por defecto, registro completo.")
     args = parser.parse_args()
     if args.seconds is not None and args.seconds < 5:
@@ -45,11 +47,11 @@ def main():
             ecg = wfdb.rdrecord(record, channels=[index], sampto=stop).p_signal[:, 0]
             ann = wfdb.rdann(record, "atr")
             ref = reference_beats(ann, 0, len(ecg))
-            for metrics, _, _ in analyze(ecg, metadata.fs, args.notch_hz, ref):
+            for metrics, _, _ in analyze(ecg, metadata.fs, args.notch_hz, ref, highpass_hz=args.highpass_hz):
                 rows.append({
                     "registro": header.stem, "canal": metadata.sig_name[index],
                     "fs_hz": metadata.fs, "duracion_s": len(ecg) / metadata.fs,
-                    "notch_hz": args.notch_hz, "latidos_referencia": len(ref), **metrics,
+                    "notch_hz": args.notch_hz, "pasa_altas_hz": args.highpass_hz, "latidos_referencia": len(ref), **metrics,
                 })
             print(f"{header.stem}: procesado")
         except (OSError, ValueError, IndexError, TypeError, EOFError) as exc:
