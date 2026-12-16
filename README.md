@@ -26,6 +26,12 @@ Para un piloto rápido añade `--seconds 30`. De forma predeterminada se procesa
 
 Condiciones comparadas sobre el mismo segmento: original, Butterworth pasa altas de orden 2 con corte predeterminado de 0,5 Hz (ajustable con `--highpass-hz`), y notch de segundo orden con Q de 30. Ambos filtros se aplican hacia adelante y hacia atrás. El notch predeterminado es de 60 Hz como condición experimental. Revisa los espectros antes de atribuir un pico a interferencia. Para evaluar 30 Hz, ejecuta de nuevo con `--notch-hz 30 --out resultados_30hz`. El detector exploratorio usa la energía de la pendiente. Los latidos se emparejan cronológicamente uno a uno con tolerancia de ±150 ms. Para la prueba de distorsión, elige un segmento sin un pico marcado en la frecuencia de rechazo y compara la forma de los QRS cerca de las anotaciones. La presencia de dos valores de frecuencia distintos puede revelar ambigüedad en la autocorrelación o fallos de detección.
 
+## Laboratorio de señales para la exposición
+
+Arranca con el mismo comando de la aplicación. La primera página genera una mezcla de 0,2 Hz, 5 Hz y 60 Hz con la configuración predeterminada. Puedes editar sus componentes o cargar un CSV de una columna sin encabezado e indicar su frecuencia de muestreo. Selecciona Sin filtro, Pasa altas, Notch o Pasa altas + notch y ajusta el corte o la frecuencia de rechazo. Las gráficas muestran la entrada y la salida en tiempo y en frecuencia (amplitud FFT unilateral), con escalas comunes para la comparación. Puedes acercar la vista o ver la diferencia entre entrada y salida.
+
+Para la exposición, muestra primero los tres picos, aplica notch a 60 Hz y luego pasa altas a 0,5 Hz. El guion aparece al pie del laboratorio. Cambia a **Analizador de ECG** en la barra lateral para aplicar los mismos conceptos a los archivos MIT-BIH.
+
 ## Aplicación local
 
 ```powershell
