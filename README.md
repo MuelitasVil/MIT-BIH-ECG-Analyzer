@@ -1,88 +1,47 @@
 # MIT-BIH ECG Analyzer
 
-Proyecto académico para analizar señales de electrocardiograma (ECG) de la **MIT-BIH Arrhythmia Database** de PhysioNet. El objetivo es estudiar el efecto de filtros pasa altas y notch en la detección de complejos QRS y en la estimación de frecuencia cardíaca, comparando los resultados con las anotaciones de referencia de la base.
+Proyecto académico para comparar la detección de complejos QRS y las estimaciones de frecuencia cardíaca antes y después de aplicar filtros digitales. Usa registros locales de la [MIT-BIH Arrhythmia Database](https://physionet.org/content/mitdb/1.0.0/).
 
-> Los datos de MIT-BIH son señales ECG, no archivos de audio.
+## Instalación en PowerShell
 
-## Objetivo del proyecto
-
-El proyecto busca procesar registros ECG reales y evaluar:
-
-- La detección de complejos QRS en señales originales y filtradas.
-- La cantidad y ubicación de latidos detectados frente a las anotaciones de MIT-BIH.
-- La frecuencia cardíaca estimada a partir de intervalos R–R y mediante autocorrelación.
-- El efecto del filtro notch en una señal sin interferencia marcada en su frecuencia de rechazo, observando posibles oscilaciones alrededor de los complejos QRS.
-
-La base MIT-BIH incluye 48 registros de dos canales, de aproximadamente media hora cada uno, muestreados a 360 Hz y acompañados por anotaciones revisadas por especialistas. Las anotaciones se utilizarán como referencia para evaluar la detección; no constituyen un diagnóstico generado por este programa.
-
-## Estado actual
-
-La versión inicial del repositorio es un **Hello, ECG**: descarga los archivos del registro `100`, lee la señal con WFDB e imprime información básica y grafica los primeros cinco segundos del primer canal. Las etapas de filtrado, detección de QRS, autocorrelación y comparación con anotaciones corresponden al desarrollo posterior del proyecto.
-
-## Tecnologías
-
-- **Python 3.10 o posterior:** lenguaje del proyecto.
-- **PhysioNet Python tools (`physionet`):** descarga los archivos de la base.
-- **WFDB (`wfdb`):** lectura de señales y anotaciones en formato WFDB.
-- **NumPy:** manejo de arreglos y operaciones numéricas.
-- **SciPy:** filtrado digital y herramientas de procesamiento de señales.
-- **Matplotlib:** visualización de señales y resultados.
-
-## Requisitos
-
-- Windows, macOS o Linux.
-- Python 3.10 o posterior.
-- Conexión a internet para descargar el registro en la primera ejecución.
-
-## Instalación y ejecución
-
-Clona o descarga este repositorio y abre una terminal en su carpeta raíz. En Windows PowerShell:
+Abre PowerShell en la carpeta donde están los scripts. La primera vez, crea y activa el entorno virtual e instala las dependencias:
 
 ```powershell
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-python hello_ecg.py
+pip install -r requirements.txt
 ```
 
-En macOS o Linux:
+Cuando abras una terminal nueva, vuelve a la carpeta del proyecto y ejecuta únicamente `.\.venv\Scripts\Activate.ps1` para activar el entorno existente. Cuando aparezca `(.venv)`, puedes ejecutar la aplicación o el análisis por lotes desde esa misma terminal.
 
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-python hello_ecg.py
-```
+## Análisis por lotes
 
-La primera ejecución descarga `100.hea` y `100.dat` desde PhysioNet. Al terminar, se abre una gráfica del ECG. En ejecuciones posteriores, los archivos descargados pueden recuperarse desde la caché local de PhysioNet.
-
-Si PowerShell impide activar el entorno virtual, permite la activación solo para la ventana actual y vuelve a ejecutar el comando de activación:
+Cada registro corresponde a un encabezado `.hea`, un archivo de señal `.dat` y unas anotaciones de referencia `.atr`. Ponlos en `files/` o indica la ruta de la carpeta que ya tienes. El script descubre los encabezados del primer nivel. Por defecto procesa el primer canal de cada registro y documenta la derivación usada en el CSV. Para comparar una sola derivación, añade `--channel MLII`. Los registros sin esa derivación se listan en las incidencias.
 
 ```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-.\.venv\Scripts\Activate.ps1
+python batch_ecg.py --files .\files --out .\resultados
 ```
 
-## Archivos de la base utilizados
+Para un piloto rápido añade `--seconds 30`. De forma predeterminada se procesa el registro completo. La salida `comparacion.csv` contiene una fila por registro y condición. Incluye detecciones, TP, FP, FN, sensibilidad, precisión, F1, frecuencia por R–R y autocorrelación, errores respecto a la frecuencia calculada de las anotaciones, potencia en la banda del notch (±1 Hz) y RMSE frente a la señal original en ventanas de ±120 ms alrededor de los latidos anotados. El RMSE mide cambio de forma, sin identificar por sí solo su causa. `incidencias.csv` se genera si existen registros que no pudieron procesarse.
 
-- `.hea`: encabezado con metadatos del registro, como frecuencia de muestreo y canales.
-- `.dat`: muestras digitales de la señal ECG.
-- `.atr`: anotaciones de latidos, ritmos y otros eventos. El ejemplo inicial no las carga; se usarán en la etapa de evaluación del detector.
+Condiciones comparadas sobre el mismo segmento: original, Butterworth pasa altas de orden 2 con corte de 0,5 Hz, y notch de segundo orden con Q de 30. Ambos filtros se aplican hacia adelante y hacia atrás. El notch predeterminado es de 60 Hz como condición experimental. Revisa los espectros antes de atribuir un pico a interferencia. Para evaluar 30 Hz, ejecuta de nuevo con `--notch-hz 30 --out resultados_30hz`. El detector exploratorio usa la energía de la pendiente. Los latidos se emparejan cronológicamente uno a uno con tolerancia de ±150 ms. Para la prueba de distorsión, elige un segmento sin un pico marcado en la frecuencia de rechazo y compara la forma de los QRS cerca de las anotaciones. La presencia de dos valores de frecuencia distintos puede revelar ambigüedad en la autocorrelación o fallos de detección.
 
-## Flujo previsto del análisis
+## Aplicación local
 
-1. Seleccionar registros y segmentos, y revisar sus encabezados y anotaciones.
-2. Graficar las señales originales y analizar su contenido frecuencial.
-3. Aplicar filtros pasa altas y notch con parámetros documentados.
-4. Detectar complejos QRS en la señal original y en cada condición filtrada.
-5. Comparar detecciones con las anotaciones y calcular medidas de desempeño.
-6. Estimar la frecuencia cardíaca mediante intervalos R–R y autocorrelación.
-7. Examinar las modificaciones del notch alrededor de los complejos QRS, incluso cuando no haya una interferencia clara que eliminar.
+```powershell
+python -m streamlit run app.py
+```
 
-## Fuentes
+Sube los archivos de un mismo registro MIT-BIH (`.hea` y `.dat`, más `.atr` opcional). Elige el canal, el segmento y la frecuencia del notch. La app muestra la señal con detecciones, el espectro y las métricas. También permite escuchar y descargar un WAV generado a partir de la señal eléctrica. Aumentar la velocidad desplaza el contenido hacia frecuencias más audibles y acorta el tiempo de reproducción. La amplitud del WAV se normaliza por segmento, así que el audio no sirve para comparar amplitudes entre filtros.
 
-- Moody, G. B., & Mark, R. G. (2005). *MIT-BIH Arrhythmia Database*, versión 1.0.0. PhysioNet. https://doi.org/10.13026/C2F305
-- Herramientas de PhysioNet para Python: https://github.com/MIT-LCP/physionet
-- WFDB para Python: https://github.com/MIT-LCP/wfdb-python
+El software es un prototipo académico. Las anotaciones de MIT-BIH sirven para evaluar detección y estimación de frecuencia. Un diagnóstico clínico requeriría una tarea diagnóstica definida, datos adecuados y validación independiente.
+
+El ejemplo de descarga original se incluye en `hello_ecg.py`. El lote y la app usan datos locales y no necesitan descargar el registro durante el análisis.
+
+## Clasificación experimental de latidos
+
+En la app, selecciona la derivación MLII y activa **Clasificar los latidos del segmento**. El clasificador CNN+MLP extrae 256 muestras de la señal original alrededor de cada posición y normaliza la ventana con z-score. El filtro seleccionado modifica las posiciones propuestas por el detector, mientras que el clasificador recibe la señal original. Los latidos cercanos a los bordes, las ventanas planas y las ventanas con valores no finitos quedan fuera.
+
+La app muestra conteos por grupo, puntuación de salida (softmax) y marcas sobre el ECG. Si subes el .atr, la opción **Centrar en los latidos anotados (.atr)** compara las etiquetas con la agrupación usada por el autor. La concordancia es descriptiva: los registros MIT-BIH pueden haber sido usados en el entrenamiento. La etiqueta N agrupa varios tipos de latido y carece de valor como dictamen sobre el registro completo.
+
+Los pesos se incluyen para ejecutar el modelo en CPU sin enviar señales a un servicio externo. El archivo model/cnn_mlp_weights.pth contiene únicamente los pesos extraídos del checkpoint de [Hugging Face](https://huggingface.co/Rinil-Parmar/ecg-arrhythmia-kan-comparison/tree/b1c8477c395df183ec2327c4b0dbab63d912c833). La arquitectura proviene del [repositorio del autor](https://github.com/Rinil-Parmar/ecg-arrhythmia-kan-comparison/tree/3b53833acb1ee1395c158a5796e6540356242ed7) y conserva su licencia MIT en model/LICENSE.
